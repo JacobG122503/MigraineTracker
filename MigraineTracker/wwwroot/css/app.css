@@ -264,9 +264,15 @@ code { font-size: 14px; }
 .viz-ranges button.active { background: var(--series-1); color: #fff; }
 .viz-span { margin: 12px 0 10px; font-size: 14px; color: var(--text-2); }
 .viz-card { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 12px 10px 8px; }
-.viz-mode { display: inline-flex; gap: 2px; background: var(--surface-2); border-radius: 8px; padding: 2px; margin: 0 4px 10px; }
-.viz-mode button { border: 0; background: none; border-radius: 6px; padding: 4px 12px; font-size: 13px; font-weight: 600; color: var(--text-2); }
-.viz-mode button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+.viz-mode, .seg { display: inline-flex; gap: 2px; background: var(--surface-2); border-radius: 8px; padding: 2px; }
+.viz-mode button, .seg button { border: 0; background: none; border-radius: 6px; padding: 4px 12px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.viz-mode button.active, .seg button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+.viz-mode { margin: 0 4px 10px; }
+.key-bar { width: 6px; height: 12px; border-radius: 1px; background: var(--series-1); opacity: .55; }
+.key-pill { width: 10px; height: 10px; border-radius: 2px; background: var(--frq-mod); }
+.viz-bar { fill: var(--series-1); opacity: .4; }
+.viz-bar.tip { opacity: .75; }
+.viz-frq.pills { fill: var(--frq-mod); }
 .viz-legend { display: flex; gap: 6px 14px; flex-wrap: wrap; margin: 0 4px 6px; font-size: 12px; color: var(--text-2); }
 .viz-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .viz-legend i { display: inline-block; }
@@ -367,6 +373,9 @@ code { font-size: 14px; }
 .cal-swatch.sick { background: repeating-linear-gradient(45deg, var(--text-3) 0 2px, var(--surface-2) 2px 4px); }
 .cal-swatch.empty { background: transparent; border: 1px dashed var(--text-3); }
 .cal-months { display: flex; flex-direction: column; gap: 22px; padding-bottom: 190px; } /* room to scroll past the day sheet */
+.page-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.page-top .seg button { padding: 6px 16px; font-size: 14px; }
+.cal-count { position: absolute; right: 5px; bottom: 3px; font-size: 13px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1; }
 .cal-month-head { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 4px 0 6px; }
 .cal-month-title { margin: 0 0 8px; font-size: 18px; font-weight: 700; }
 .cal-weekdays, .cal-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }

@@ -6,20 +6,40 @@
 <PageTitle>Graph · Migraine Tracker</PageTitle>
 
 <div class="page-pad">
-    <h1 class="title">History</h1>
+    <div class="page-top">
+        <h1 class="title">History</h1>
+        <div class="seg" role="group" aria-label="Show">
+            <button type="button" class="@(_pills ? "" : "active")" aria-pressed="@(!_pills)" @onclick="() => SetPills(false)">Pain</button>
+            <button type="button" class="@(_pills ? "active" : "")" aria-pressed="@_pills" @onclick="() => SetPills(true)">Pills</button>
+        </div>
+    </div>
     <div class="viz-root" @ref="_root"></div>
 </div>
 
 @code {
+    const string ViewKey = "mt.view";   // shared with the Calendar page: "pain" or "pills"
+
     ElementReference _root;
     IJSObjectReference? _module, _chart;
+    bool _pills;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
+        _pills = await JS.InvokeAsync<string?>("mt.store.get", ViewKey) == "pills";
         _module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/chart.js");
-        _chart = await _module.InvokeAsync<IJSObjectReference>("mount", _root, Payload());
+        _chart = await _module.InvokeAsync<IJSObjectReference>("mount", _root, Payload(), Metric);
         Store.Changed += OnChanged;
+        StateHasChanged();
+    }
+
+    string Metric => _pills ? "pills" : "pain";
+
+    async Task SetPills(bool on)
+    {
+        _pills = on;
+        await JS.InvokeVoidAsync("mt.store.set", ViewKey, Metric);
+        if (_chart is not null) await _chart.InvokeVoidAsync("setMetric", Metric);
     }
 
     object Payload()

@@ -4,6 +4,9 @@
 //     and a dashed line at the range's average pain on migraine days.
 //  2. How often: migraine days per week (zoomed in) or month, stacked mild / moderate / severe.
 // Below the chart: stats, patterns and a month table for the same range.
+// Pills view (metric 'pills'): the same layout for pill usage. Panel 1 shows pills taken each day and a
+// smooth average of pills per day (every day counts, so fewer pills pulls it down); panel 2 shows pills
+// per week / month.
 // Pinch / drag (touch) or wheel / drag (mouse) to zoom and pan; tap or hover for details.
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -17,6 +20,10 @@ const FAST = 4;      // trend: Gaussian smoothing, sigma in days
 const SLOW = 20;     // comparison trend (~2 months wide)
 const SEVERE = 6;
 const MODERATE = 4;
+const PILL_FAST = 7; // pill trend: wider, since daily pill counts are spiky
+const PILL_SLOW = 30;
+const PILL_BARS_PPD = 2; // below this many px per day, pills view drops the daily columns and fits the trend
+const HEAVY = 3;     // pills in one day that count as a heavy pill day
 
 const utc = d => new Date(d * DAY);
 const short = d => { const t = utc(d); return `${t.getUTCMonth() + 1}/${t.getUTCDate()}`; };
@@ -53,6 +60,21 @@ function smoothSeverity(src, out, sigma) {
     }
 }
 
+// Centred Gaussian average over every day (zeros included): pills per day.
+function smoothMean(src, out, sigma) {
+    const r = Math.ceil(sigma * 3), w = [];
+    for (let k = -r; k <= r; k++) w.push(Math.exp(-(k * k) / (2 * sigma * sigma)));
+    for (let i = 0; i < src.length; i++) {
+        let sum = 0, wsum = 0;
+        for (let k = -r; k <= r; k++) {
+            const j = i + k;
+            if (j < 0 || j >= src.length) continue;
+            sum += src[j] * w[k + r]; wsum += w[k + r];
+        }
+        out[i] = sum / wsum;
+    }
+}
+
 function prepare(payload) {
     const today = todayUnix();
     const byDay = new Map();
@@ -72,8 +94,12 @@ function prepare(payload) {
     for (let i = 0; i < n; i++) v[i] = byDay.get(first + i)?.v ?? 0;
     smoothSeverity(v, f, FAST);
     smoothSeverity(v, s, SLOW);
+    const m = new Float64Array(n), mf = new Float64Array(n), ms = new Float64Array(n);
+    for (let i = 0; i < n; i++) m[i] = byDay.get(first + i)?.meds ?? 0;
+    smoothMean(m, mf, PILL_FAST);
+    smoothMean(m, ms, PILL_SLOW);
     const shots = payload.markers.map(m => ({ d: m.d + 1, label: m.label })).sort((x, y) => x.d - y.d);
-    return { byDay, first, end, v, f, s, shots };
+    return { byDay, first, end, v, f, s, m, mf, ms, shots };
 }
 
 /** Everything the stat panels show, for days a..b inclusive. */
@@ -81,29 +107,47 @@ function summarize(data, a, b) {
     const r = {
         days: 0, mig: 0, sum: 0, migSum: 0, severe: 0, meds: 0, worst: 0, worstDay: null,
         woke: 0, longestFree: 0, freeFrom: null, freeTo: null,
-        weekday: Array.from({ length: 7 }, () => ({ n: 0, mig: 0 })),
+        pillDays: 0, heavy: 0, maxPills: 0, maxPillsDay: null, migMeds: 0, migTreated: 0,
+        longestPillFree: 0, pillFreeFrom: null, pillFreeTo: null,
+        weekday: Array.from({ length: 7 }, () => ({ n: 0, mig: 0, meds: 0 })),
         tod: { Woke: 0, Morning: 0, Afternoon: 0, Evening: 0, Night: 0 },
-        cycle: Array.from({ length: 4 }, () => ({ n: 0, mig: 0, sum: 0 })),
+        cycle: Array.from({ length: 4 }, () => ({ n: 0, mig: 0, sum: 0, meds: 0 })),
+        byPain: { 'No pain': { n: 0, meds: 0 }, 'Mild': { n: 0, meds: 0 }, 'Moderate': { n: 0, meds: 0 }, 'Severe': { n: 0, meds: 0 } },
         months: [],
     };
-    let run = 0, runStart = null, shotIdx = -1;
+    let run = 0, runStart = null, shotIdx = -1, pillRun = 0, pillRunStart = null;
     let month = null;
     for (let d = a; d <= b; d++) {
         const i = d - data.first;
         if (i < 0 || i >= data.v.length) continue;
         const v = data.v[i], info = data.byDay.get(d), wd = utc(d).getUTCDay();
-        r.days++; r.sum += v; r.meds += info?.meds ?? 0;
-        r.weekday[wd].n++;
+        const meds = info?.meds ?? 0;
+        r.days++; r.sum += v; r.meds += meds;
+        r.weekday[wd].n++; r.weekday[wd].meds += meds;
+        const lvl = r.byPain[v >= SEVERE ? 'Severe' : v >= MODERATE ? 'Moderate' : v > 0 ? 'Mild' : 'No pain'];
+        lvl.n++; lvl.meds += meds;
+        if (meds > 0) {
+            r.pillDays++;
+            if (meds >= HEAVY) r.heavy++;
+            if (meds > r.maxPills) { r.maxPills = meds; r.maxPillsDay = d; }
+            pillRun = 0;
+        } else {
+            if (pillRun === 0) pillRunStart = d;
+            pillRun++;
+            if (pillRun > r.longestPillFree) { r.longestPillFree = pillRun; r.pillFreeFrom = pillRunStart; r.pillFreeTo = d; }
+        }
         while (shotIdx + 1 < data.shots.length && data.shots[shotIdx + 1].d <= d) shotIdx++;
         const cyc = shotIdx >= 0 ? r.cycle[Math.min(3, Math.floor((d - data.shots[shotIdx].d) / 7))] : null;
-        if (cyc) { cyc.n++; cyc.sum += v; }
+        if (cyc) { cyc.n++; cyc.sum += v; cyc.meds += meds; }
 
         const ms = monthStart(d);
-        if (!month || month.start !== ms) { month = { start: ms, days: 0, mig: 0, migSum: 0, meds: 0, worst: 0 }; r.months.push(month); }
-        month.days++; month.meds += info?.meds ?? 0;
+        if (!month || month.start !== ms) { month = { start: ms, days: 0, mig: 0, migSum: 0, meds: 0, worst: 0, pillDays: 0, maxPills: 0 }; r.months.push(month); }
+        month.days++; month.meds += meds;
+        if (meds > 0) { month.pillDays++; month.maxPills = Math.max(month.maxPills, meds); }
 
         if (v > 0) {
             r.mig++; r.migSum += v; month.mig++; month.migSum += v;
+            r.migMeds += meds; if (meds > 0) r.migTreated++;
             month.worst = Math.max(month.worst, v);
             r.weekday[wd].mig++;
             if (cyc) cyc.mig++;
@@ -124,7 +168,8 @@ function summarize(data, a, b) {
     return r;
 }
 
-export function mount(root, payload) {
+export function mount(root, payload, initialMetric = 'pain') {
+    let metric = initialMetric === 'pills' ? 'pills' : 'pain';
     root.replaceChildren();
     const ranges = h('div', { class: 'viz-ranges', role: 'group', 'aria-label': 'Time range' }, root);
     const span = h('div', { class: 'viz-span' }, root);
@@ -146,6 +191,19 @@ export function mount(root, payload) {
     const key = (cls, label) => { const s = h('span', {}, legend); h('i', { class: cls }, s); s.append(label); };
     function renderLegend() {
         legend.replaceChildren();
+        if (metric === 'pills') {
+            if (mode === 'trend') {
+                key('key-line', 'Pills per day (trend)');
+                if (ppd() >= PILL_BARS_PPD) key('key-bar', 'Pills that day');
+                key('key-dash', 'Range average');
+                key('key-good', 'Fewer than 2-month trend'); key('key-bad', 'More');
+            } else {
+                key('key-dotline', 'Pill day'); key('key-dash', 'Range average');
+            }
+            key('key-shot', 'Preventive shot');
+            key('key-pill', 'Pills per week / month');
+            return;
+        }
         if (mode === 'trend') {
             key('key-line', 'Pain trend'); key('key-dot', 'Migraine day'); key('key-dash', 'Range average');
             key('key-good', 'Better than 2-month trend'); key('key-bad', 'Worse');
@@ -236,10 +294,10 @@ export function mount(root, payload) {
         let start = weekly ? lo - utc(lo).getUTCDay() : monthStart(lo);
         while (start <= hi) {
             const end = weekly ? start + 7 : nextMonth(start);
-            const b = { start, end, days: 0, mild: 0, mod: 0, sev: 0 };
+            const b = { start, end, days: 0, mild: 0, mod: 0, sev: 0, pills: 0 };
             for (let d = Math.max(start, data.first); d < Math.min(end, data.end); d++) {
                 const v = data.v[d - data.first];
-                b.days++;
+                b.days++; b.pills += data.m[d - data.first];
                 if (v >= SEVERE) b.sev++; else if (v >= MODERATE) b.mod++; else if (v > 0) b.mild++;
             }
             out.push(b);
@@ -260,6 +318,11 @@ export function mount(root, payload) {
         modeBtns.forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
         renderLegend();
         const scatter = mode === 'scatter';
+        const pills = metric === 'pills';
+        const V = pills ? data.m : data.v, F = pills ? data.mf : data.f, S = pills ? data.ms : data.s;
+        const pillCols = pills && !scatter && ppd() >= PILL_BARS_PPD;
+        const trendOnly = pills && !scatter && !pillCols;
+        svg.setAttribute('aria-label', pills ? 'Pill usage chart' : 'Migraine pain trend chart');
 
         const frqH = Math.round(Math.max(72, H * 0.24));
         sevTop = M.top; frqBot = H - M.bottom; frqTop = frqBot - frqH; sevBot = frqTop - 30;
@@ -268,17 +331,29 @@ export function mount(root, payload) {
         const lo = Math.max(data.first, Math.floor(x0)), hi = Math.min(data.end - 1, Math.ceil(x1));
         const ilo = lo - data.first, ihi = hi - data.first;
 
-        // Severity scale: fit to the worst visible day, at least 0–6.
+        // Scale: fit to the worst visible day, at least 0–6 for pain and 0–4 for pills.
         let top = 0;
-        for (let i = ilo; i <= ihi; i++) top = Math.max(top, data.v[i], data.f[i] || 0);
-        yMax = Math.min(10, Math.max(6, Math.ceil(top)));
-        if (yMax % 2) yMax++;
+        for (let i = ilo; i <= ihi; i++) top = Math.max(top, trendOnly ? 0 : V[i], F[i] || 0);
+        let yStep = 2;
+        if (trendOnly) {
+            // Zoomed out: fit the pills-per-day trend itself (and the range average).
+            yMax = Math.max(1, Math.ceil(top * 2) / 2);
+            yStep = yMax <= 2 ? 0.5 : 1;
+            yMax = Math.ceil(yMax / yStep) * yStep;
+        } else if (pills) {
+            yMax = Math.max(4, Math.ceil(top));
+            yStep = yMax <= 6 ? 1 : 2;
+            if (yMax % yStep) yMax++;
+        } else {
+            yMax = Math.min(10, Math.max(6, Math.ceil(top)));
+            if (yMax % 2) yMax++;
+        }
         const y0 = sy(0), yTop = sy(yMax);
 
         const grid = h('svg:g', { class: 'viz-grid' }, svg);
-        for (let v = 0; v <= yMax; v += 2) {
+        for (let v = 0; v <= yMax; v += yStep) {
             h('svg:line', { x1: M.left, x2: W - M.right, y1: sy(v), y2: sy(v), class: v === 0 ? 'base' : '' }, grid);
-            h('svg:text', { x: M.left - 6, y: sy(v) + 4, 'text-anchor': 'end' }, grid, v);
+            h('svg:text', { x: M.left - 6, y: sy(v) + 4, 'text-anchor': 'end' }, grid, fmt(v));
         }
 
         // Month columns + header (year row, month row), like Happy Scale.
@@ -310,15 +385,15 @@ export function mount(root, payload) {
         h('svg:rect', { x: M.left, y: 0, width: plotW(), height: H }, cp);
         const g = h('svg:g', { 'clip-path': `url(#${clipId})` }, svg);
 
-        // ---- Panel 1: pain on migraine days ----
+        // ---- Panel 1: pain on migraine days (or pills per day) ----
         const a0 = Math.max(0, ilo - 1), b0 = Math.min(data.v.length - 1, ihi + 1);
-        if (!scatter) for (const [ra, rb] of runs(a0, b0, data.f, data.s)) {
+        if (!scatter) for (const [ra, rb] of runs(a0, b0, F, S)) {
             for (let i = ra; i < rb;) {
-                const good = data.f[i] <= data.s[i];
+                const good = F[i] <= S[i];
                 let j = i;
-                while (j < rb && (data.f[j + 1] <= data.s[j + 1]) === good) j++;
+                while (j < rb && (F[j + 1] <= S[j + 1]) === good) j++;
                 const end = Math.min(j + 1, rb);
-                h('svg:path', { d: curve(data.f, i, end, ra, rb) + curve(data.s, end, i, ra, rb, false) + 'Z', class: good ? 'viz-good' : 'viz-bad' }, g);
+                h('svg:path', { d: curve(F, i, end, ra, rb) + curve(S, end, i, ra, rb, false) + 'Z', class: good ? 'viz-good' : 'viz-bad' }, g);
                 i = end;
             }
         }
@@ -345,7 +420,7 @@ export function mount(root, payload) {
             // Straight lines between consecutive migraine days; break after a week without one.
             let path = '', prev = null;
             for (let d = Math.max(data.first, lo - 8); d <= Math.min(data.end - 1, hi + 8); d++) {
-                const v = data.v[d - data.first];
+                const v = V[d - data.first];
                 if (!(v > 0)) continue;
                 const x = sx(d + 0.5).toFixed(1), y = sy(v).toFixed(1);
                 path += `${prev != null && d - prev <= 7 ? 'L' : 'M'}${x},${y}`;
@@ -353,36 +428,55 @@ export function mount(root, payload) {
             }
             h('svg:path', { d: path, class: 'viz-scatter-line' }, g);
         }
-        const dots = h('svg:g', { class: !scatter && p < 0.8 ? 'viz-dots faint' : 'viz-dots' }, g);
-        for (let d = lo; d <= hi; d++) {
-            const i = d - data.first, v = data.v[i];
-            if (!(v > 0)) continue;
-            const x = sx(d + 0.5);
-            if (!scatter && big && Number.isFinite(data.f[i])) h('svg:line', { x1: x, x2: x, y1: sy(v), y2: sy(data.f[i]), class: 'viz-stem' }, dots);
-            h('svg:circle', { cx: x, cy: sy(v), r: d === tipDay ? r + 1.5 : r, class: r >= 2.5 ? 'viz-dot ring' : 'viz-dot' }, dots);
+        if (pillCols) {
+            // Pills that day as columns from zero.
+            const bw = Math.max(1, Math.min(p * 0.6, 14));
+            const cols = h('svg:g', {}, g);
+            for (let d = lo; d <= hi; d++) {
+                const v = V[d - data.first];
+                if (!(v > 0)) continue;
+                const x = sx(d + 0.5);
+                h('svg:rect', { x: x - bw / 2, y: sy(v), width: bw, height: y0 - sy(v), class: d === tipDay ? 'viz-bar tip' : 'viz-bar' }, cols);
+            }
+        } else if (!trendOnly) {
+            const dots = h('svg:g', { class: !scatter && p < 0.8 ? 'viz-dots faint' : 'viz-dots' }, g);
+            for (let d = lo; d <= hi; d++) {
+                const i = d - data.first, v = V[i];
+                if (!(v > 0)) continue;
+                const x = sx(d + 0.5);
+                if (!scatter && big && Number.isFinite(F[i])) h('svg:line', { x1: x, x2: x, y1: sy(v), y2: sy(F[i]), class: 'viz-stem' }, dots);
+                h('svg:circle', { cx: x, cy: sy(v), r: d === tipDay ? r + 1.5 : r, class: r >= 2.5 ? 'viz-dot ring' : 'viz-dot' }, dots);
+            }
         }
 
-        if (!scatter) for (const [ra, rb] of runs(a0, b0, data.f))
-            h('svg:path', { d: curve(data.f, ra, rb, ra, rb), class: 'viz-trend' }, g);
+        if (!scatter) for (const [ra, rb] of runs(a0, b0, F))
+            h('svg:path', { d: curve(F, ra, rb, ra, rb), class: 'viz-trend' }, g);
 
         const s = summarize(data, Math.max(data.first, Math.ceil(x0 - 0.5)), Math.min(data.end - 1, Math.floor(x1 - 0.5)));
-        if (s.mig) {
-            const avg = s.migSum / s.mig, y = sy(avg);
+        const avg = pills ? (s.days ? s.meds / s.days : null) : (s.mig ? s.migSum / s.mig : null);
+        if (avg != null) {
+            const y = sy(avg);
             h('svg:line', { x1: M.left, x2: W - M.right, y1: y, y2: y, class: 'viz-avg' }, svg);
-            const label = `Avg ${fmt(avg)}`;
+            const label = pills ? `Avg ${fmt(avg)}/day` : `Avg ${fmt(avg)}`;
             const lw = label.length * 6.6 + 12;
             const ly = y - 20 < yTop ? y + 4 : y - 20;
             h('svg:rect', { x: W - M.right - lw - 2, y: ly, width: lw, height: 16, rx: 8, class: 'viz-avg-pill' }, svg);
             h('svg:text', { x: W - M.right - lw / 2 - 2, y: ly + 12, 'text-anchor': 'middle', class: 'viz-avg-text' }, svg, label);
         }
 
-        // ---- Panel 2: migraine days per week / month ----
+        // ---- Panel 2: migraine days (or pills) per week / month ----
         const weekly = x1 - x0 <= 75;
         buckets = makeBuckets(lo, hi, weekly);
-        const cap = weekly ? 7 : 31;
+        let cap = weekly ? 7 : 31, ticks = weekly ? [0, 7] : [0, 15, 31];
+        if (pills) {
+            const most = Math.max(0, ...buckets.map(b => b.pills));
+            cap = weekly ? Math.max(7, Math.ceil((most + 1) / 2) * 2) : Math.max(10, Math.ceil((most + 1) / 10) * 10); // headroom for the label
+            ticks = weekly ? [0, cap] : [0, cap / 2, cap];
+        }
         const fy = n => frqBot - (n / cap) * (frqBot - frqTop);
-        h('svg:text', { x: M.left, y: frqTop - 10, class: 'viz-panel-title' }, svg, weekly ? 'Migraine days per week' : 'Migraine days per month');
-        for (const n of weekly ? [0, 7] : [0, 15, 31]) {
+        h('svg:text', { x: M.left, y: frqTop - 10, class: 'viz-panel-title' }, svg,
+            `${pills ? 'Pills' : 'Migraine days'} per ${weekly ? 'week' : 'month'}`);
+        for (const n of ticks) {
             h('svg:line', { x1: M.left, x2: W - M.right, y1: fy(n), y2: fy(n), class: n === 0 ? 'base' : '' }, grid);
             h('svg:text', { x: M.left - 6, y: fy(n) + 4, 'text-anchor': 'end' }, grid, n);
         }
@@ -390,6 +484,12 @@ export function mount(root, payload) {
         for (const b of buckets) {
             const xa = sx(Math.max(b.start, data.first)) + gap / 2, xb = sx(Math.min(b.end, data.end)) - gap / 2;
             if (xb - xa < 0.5) continue;
+            if (pills) {
+                if (!b.pills) continue;
+                h('svg:rect', { x: xa, y: fy(b.pills), width: xb - xa, height: frqBot - fy(b.pills), class: 'viz-frq pills' }, g);
+                if (xb - xa >= 18) h('svg:text', { x: (xa + xb) / 2, y: fy(b.pills) - 4, 'text-anchor': 'middle', class: 'viz-frq-label' }, g, b.pills);
+                continue;
+            }
             let yb = frqBot;
             for (const [n, cls] of [[b.sev, 'sev'], [b.mod, 'mod'], [b.mild, 'mild']]) {
                 if (!n) continue;
@@ -404,11 +504,11 @@ export function mount(root, payload) {
         if (tipDay != null && tipDay >= lo && tipDay <= hi) {
             const cx = sx(tipDay + 0.5), ti = tipDay - data.first;
             h('svg:line', { x1: cx, x2: cx, y1: yTop, y2: frqBot, class: 'viz-cross' }, svg);
-            if (!scatter && Number.isFinite(data.f[ti])) h('svg:circle', { cx, cy: sy(data.f[ti]), r: 4, class: 'viz-trend-dot' }, svg);
+            if (!scatter && Number.isFinite(F[ti])) h('svg:circle', { cx, cy: sy(F[ti]), r: 4, class: 'viz-trend-dot' }, svg);
         }
         renderTip(weekly);
 
-        const k = `${s.days}|${Math.ceil(x0 - 0.5)}|${data.v.length}|${data.end}`;
+        const k = `${metric}|${s.days}|${Math.ceil(x0 - 0.5)}|${data.v.length}|${data.end}`;
         if (k !== statsKey) { statsKey = k; renderStats(s); }
     }
 
@@ -416,14 +516,22 @@ export function mount(root, payload) {
         if (tipDay == null || tipDay < data.first || tipDay >= data.end) { tip.hidden = true; return; }
         const info = data.byDay.get(tipDay), i = tipDay - data.first, v = data.v[i];
         tip.replaceChildren();
-        h('div', { class: 'tip-value' }, tip, v > 0 ? `Pain ${fmt(v)}` : info?.k === 'Sick' ? 'Sick' : 'No migraine');
+        const pills = metric === 'pills';
+        h('div', { class: 'tip-value' }, tip, pills
+            ? (info?.meds ? plural(info.meds, 'pill') : 'No pills')
+            : v > 0 ? `Pain ${fmt(v)}` : info?.k === 'Sick' ? 'Sick' : 'No migraine');
         h('div', { class: 'tip-date' }, tip, long(tipDay));
         for (const t of info?.t ?? []) if (t.trim()) h('div', { class: 'tip-line' }, tip, t);
         if (!info) h('div', { class: 'tip-line' }, tip, 'No entry');
         const b = buckets.find(x => tipDay >= x.start && tipDay < x.end);
         const parts = [];
-        if (Number.isFinite(data.f[i])) parts.push(`Pain trend ${fmt(data.f[i])}`);
-        if (b) parts.push(`${b.sev + b.mod + b.mild} of ${b.days} days this ${weekly ? 'week' : 'month'}`);
+        if (pills) {
+            parts.push(`Trend ${fmt(data.mf[i])} / day`);
+            if (b) parts.push(`${plural(b.pills, 'pill')} this ${weekly ? 'week' : 'month'}`);
+        } else {
+            if (Number.isFinite(data.f[i])) parts.push(`Pain trend ${fmt(data.f[i])}`);
+            if (b) parts.push(`${b.sev + b.mod + b.mild} of ${b.days} days this ${weekly ? 'week' : 'month'}`);
+        }
         if (parts.length) h('div', { class: 'tip-avg' }, tip, parts.join(' · '));
         tip.hidden = false;
         const x = sx(tipDay + 0.5), tw = tip.offsetWidth;
@@ -466,6 +574,9 @@ export function mount(root, payload) {
         const prev = prevB >= data.first && prevB - prevA + 1 === s.days ? summarize(data, prevA, prevB) : null;
 
         tiles.replaceChildren();
+        patterns.replaceChildren();
+        monthsBox.replaceChildren();
+        if (metric === 'pills') { renderPillStats(s, prev); return; }
         tile('Migraine days', `${s.mig}`, `of ${s.days} · ${pct(s.mig, s.days)}`);
         tile('Avg daily pain', s.days ? fmt(s.sum / s.days) : '–', 'counting pain-free days');
         tile('Avg when it hits', s.mig ? fmt(s.migSum / s.mig) : '–', 'on migraine days');
@@ -486,7 +597,6 @@ export function mount(root, payload) {
         for (let i = data.v.length - 1; i >= 0; i--) if (data.v[i] > 0) { since = data.v.length - 1 - i; break; }
         tile('Days since last', since == null ? '–' : `${since}`, since === 0 ? 'migraine today' : 'migraine-free right now');
 
-        patterns.replaceChildren();
         const order = [1, 2, 3, 4, 5, 6, 0];
         bars('By weekday', '% of days with a migraine', order.map(i => ({
             label: WEEKDAYS[i], value: s.weekday[i].n ? s.weekday[i].mig / s.weekday[i].n : 0, n: s.weekday[i].n,
@@ -502,7 +612,6 @@ export function mount(root, payload) {
             label: i < 3 ? `Week ${i + 1}` : 'Week 4+', value: c.n ? c.mig / c.n : 0, n: c.n, c,
         })), r => `${pct(r.c.mig, r.c.n)} · ${fmt(r.c.sum / r.c.n)}`);
 
-        monthsBox.replaceChildren();
         if (s.months.length > 1) {
             h('h3', {}, monthsBox, 'By month');
             const table = h('table', {}, monthsBox);
@@ -519,6 +628,59 @@ export function mount(root, payload) {
                 h('td', {}, tr, m.worst ? fmt(m.worst) : '–');
             }
             h('p', { class: 'viz-note' }, monthsBox, '* partial month in this range. Avg pain is on migraine days.');
+        }
+    }
+
+    function renderPillStats(s, prev) {
+        tile('Pills', `${s.meds}`, s.days ? `${fmt(s.meds / s.days * 7)} / week` : '');
+        tile('Pill days', `${s.pillDays}`, s.days ? `of ${s.days} · ${fmt(s.pillDays / s.days * 30.4)} / month` : '');
+        tile('Per pill day', s.pillDays ? fmt(s.meds / s.pillDays) : '–', 'avg on days you took any');
+        tile(`Heavy days (${HEAVY}+)`, `${s.heavy}`, s.pillDays ? `${pct(s.heavy, s.pillDays)} of pill days` : '');
+        tile('Most in a day', s.maxPills ? `${s.maxPills}` : '–', s.maxPillsDay != null ? mid(s.maxPillsDay) : '');
+        if (prev) {
+            const dm = s.meds - prev.meds;
+            tile('vs previous period', dm === 0 ? 'Same' : `${dm > 0 ? '▲' : '▼'} ${Math.abs(dm)}`,
+                `${dm > 0 ? 'more' : dm < 0 ? 'fewer' : ''} pills (${prev.meds} → ${s.meds})`.trim());
+        } else {
+            tile('vs previous period', '–', 'not enough history');
+        }
+        tile('Migraines treated', pct(s.migTreated, s.mig), s.mig ? `${s.migTreated} of ${s.mig} took pills` : '');
+        tile('Pills per migraine', s.mig ? fmt(s.migMeds / s.mig) : '–', 'avg on migraine days');
+        tile('Longest pill-free', plural(s.longestPillFree, 'day'), s.pillFreeFrom != null ? `${short(s.pillFreeFrom)} – ${short(s.pillFreeTo)}` : '');
+
+        let since = null;
+        for (let i = data.m.length - 1; i >= 0; i--) if (data.m[i] > 0) { since = data.m.length - 1 - i; break; }
+        tile('Days since last', since == null ? '–' : `${since}`, since === 0 ? 'pills today' : 'pill-free right now');
+
+        const order = [1, 2, 3, 4, 5, 6, 0];
+        bars('By weekday', 'Average pills per day', order.map(i => ({
+            label: WEEKDAYS[i], value: s.weekday[i].n ? s.weekday[i].meds / s.weekday[i].n : 0, n: s.weekday[i].n,
+        })), r => fmt(r.value));
+
+        bars('By pain level', 'Average pills on days at each pain level', Object.entries(s.byPain).map(([label, c]) => ({
+            label, value: c.n ? c.meds / c.n : 0, n: c.n, c,
+        })), r => `${fmt(r.value)} · ${plural(r.c.n, 'day')}`);
+
+        bars('Shot cycle', 'Average pills per day by week since the last Emgality / Ajovy / Aimovig shot', s.cycle.map((c, i) => ({
+            label: i < 3 ? `Week ${i + 1}` : 'Week 4+', value: c.n ? c.meds / c.n : 0, n: c.n,
+        })), r => fmt(r.value));
+
+        if (s.months.length > 1) {
+            h('h3', {}, monthsBox, 'By month');
+            const table = h('table', {}, monthsBox);
+            const hr = h('tr', {}, h('thead', {}, table));
+            for (const c of ['Month', 'Pills', 'Pill days', 'Per week', 'Most']) h('th', {}, hr, c);
+            const body = h('tbody', {}, table);
+            for (const m of [...s.months].reverse()) {
+                const t = utc(m.start);
+                const tr = h('tr', {}, body);
+                h('td', {}, tr, `${MONTHS[t.getUTCMonth()]} ${t.getUTCFullYear()}${m.days < new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate() ? '*' : ''}`);
+                h('td', {}, tr, `${m.meds}`);
+                h('td', {}, tr, `${m.pillDays} / ${m.days}`);
+                h('td', {}, tr, fmt(m.meds / m.days * 7));
+                h('td', {}, tr, m.maxPills ? `${m.maxPills}` : '–');
+            }
+            h('p', { class: 'viz-note' }, monthsBox, '* partial month in this range.');
         }
     }
 
@@ -596,6 +758,11 @@ export function mount(root, payload) {
     setRange(30);
 
     return {
+        setMetric(m) {
+            metric = m === 'pills' ? 'pills' : 'pain';
+            statsKey = '';
+            schedule();
+        },
         update(p) {
             const keepEnd = x1 >= data.end - 0.01;
             data = prepare(p);
