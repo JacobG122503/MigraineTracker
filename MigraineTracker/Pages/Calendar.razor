@@ -7,13 +7,7 @@
 
 <div class="cal-page" @onclick="() => _selected = null">
 <div class="page-pad cal">
-    <div class="page-top">
-        <h1 class="title">Calendar</h1>
-        <div class="seg" role="group" aria-label="Color days by" @onclick:stopPropagation="true">
-            <button type="button" class="@(_pills ? "" : "active")" aria-pressed="@(!_pills)" @onclick="() => SetPills(false)">Pain</button>
-            <button type="button" class="@(_pills ? "active" : "")" aria-pressed="@_pills" @onclick="() => SetPills(true)">Pills</button>
-        </div>
-    </div>
+    <h1 class="title">Calendar</h1>
 
     <div class="cal-months">
         @foreach (var month in _months)
@@ -44,14 +38,14 @@
                         }
                         _byDate.TryGetValue(day, out var info);
                         <button type="button"
-                                class="cal-cell @Cls(info) @(day == _today ? "today" : "") @(day == _selected ? "selected" : "")"
-                                style="@Style(info)"
+                                class="cal-cell @CellClass(info) @(info?.Peak >= 6 ? "hot" : "") @(day == _today ? "today" : "") @(day == _selected ? "selected" : "")"
+                                style="@(info?.Peak is double p ? $"--p:{Heat(p)}" : null)"
                                 aria-label="@AriaLabel(day, info)"
                                 @onclick="() => TapDay(day)" @onclick:stopPropagation="true">
                             <span class="cal-num">@n</span>
-                            @if (_pills && info?.Meds > 0)
+                            @if (info?.Meds > 0)
                             {
-                                <span class="cal-count">@info.Meds</span>
+                                <svg class="cal-pill" viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-45 12 12)"><rect x="2" y="7.5" width="20" height="9" rx="4.5" /><path class="half" d="M12 7.5H6.5a4.5 4.5 0 0 0 0 9H12Z" /></g></svg>
                             }
                         </button>
                     }
@@ -61,33 +55,17 @@
     </div>
 
     <div class="cal-legend" aria-hidden="true">
-        @if (_pills)
-        {
-            <span class="cal-ramp">
-                <span>Pills</span>
-                @for (int v = 1; v <= PillsMax; v++)
-                {
-                    <i class="cal-swatch" style="--p:@PillHeat(v)"></i>
-                }
-                <span>@(PillsMax)+</span>
-            </span>
-            <span><i class="cal-swatch none"></i>No pills</span>
-            <span><i class="cal-swatch empty"></i>Not logged</span>
-        }
-        else
-        {
-            <span class="cal-ramp">
-                <span>1</span>
-                @for (int v = 1; v <= 10; v++)
-                {
-                    <i class="cal-swatch" style="--p:@Heat(v)"></i>
-                }
-                <span>10</span>
-            </span>
-            <span><i class="cal-swatch none"></i>No migraine</span>
-            <span><i class="cal-swatch sick"></i>Sick</span>
-            <span><i class="cal-swatch empty"></i>Not logged</span>
-        }
+        <span class="cal-ramp">
+            <span>1</span>
+            @for (int v = 1; v <= 10; v++)
+            {
+                <i class="cal-swatch" style="--p:@Heat(v)"></i>
+            }
+            <span>10</span>
+        </span>
+        <span><i class="cal-swatch none"></i>No migraine</span>
+        <span><i class="cal-swatch sick"></i>Sick</span>
+        <span><i class="cal-swatch empty"></i>Not logged</span>
     </div>
 </div>
 </div>
@@ -102,30 +80,16 @@
             <button type="button" class="sheet-nav" aria-label="Next day" disabled="@(sel >= _today)" @onclick="() => Select(sel.AddDays(1))">›</button>
         </div>
         <div class="day-sheet-main">
-            @if (_pills)
-            {
-                <span class="day-pain @Cls(info)" style="@Style(info)">@(info is null ? "–" : info.Meds.ToString())</span>
-                <div class="day-facts">
-                    <div class="day-fact-title">@(info is null ? "Not logged" : Pills(info.Meds))</div>
-                    @if (info is not null)
-                    {
-                        <div class="day-fact-sub">@string.Join(" · ", new[] { Headline(info), Facts(info, pills: false) }.Where(x => x.Length > 0))</div>
-                    }
-                </div>
-            }
-            else
-            {
-                <span class="day-pain @Cls(info)" style="@Style(info)">
-                    @(info?.Peak is double pk ? JournalEditor.FormatValue(pk) : info?.Kind == DayKind.Sick ? "Sick" : info is null ? "–" : "0")
-                </span>
-                <div class="day-facts">
-                    <div class="day-fact-title">@Headline(info)</div>
-                    @if (info is not null)
-                    {
-                        <div class="day-fact-sub">@Facts(info)</div>
-                    }
-                </div>
-            }
+            <span class="day-pain @CellClass(info) @(info?.Peak >= 6 ? "hot" : "")" style="@(info?.Peak is double p ? $"--p:{Heat(p)}" : null)">
+                @(info?.Peak is double pk ? JournalEditor.FormatValue(pk) : info?.Kind == DayKind.Sick ? "Sick" : info is null ? "–" : "0")
+            </span>
+            <div class="day-facts">
+                <div class="day-fact-title">@Headline(info)</div>
+                @if (info is not null)
+                {
+                    <div class="day-fact-sub">@Facts(info)</div>
+                }
+            </div>
         </div>
         @if (info is not null)
         {
@@ -145,8 +109,6 @@
     sealed record DayInfo(double? Peak, double? Start, DayKind Kind, bool Woke, double? StartHour, int Meds, List<string> Lines);
 
     const string CurrentMonthId = "cal-current-month";
-    const string ViewKey = "mt.view";   // shared with the Graph page: "pain" or "pills"
-    const int PillsMax = 4;             // pill ramp tops out here
     static readonly string[] DayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     static readonly string[] FullMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     static readonly string[] Months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -156,12 +118,11 @@
     List<DateOnly> _months = new();
     DateOnly _today, _oldest;
     DateOnly? _selected;
-    bool _scrollToCurrent, _pills;
+    bool _scrollToCurrent;
 
     protected override async Task OnInitializedAsync()
     {
         _today = DateOnly.FromDateTime(await Store.NowAsync());
-        _pills = await JS.InvokeAsync<string?>("mt.store.get", ViewKey) == "pills";
         Build();
         _scrollToCurrent = true;
         Store.Changed += OnChanged;
@@ -208,25 +169,6 @@
     // Percentage along the 1→10 ramp.
     static string Heat(double v) => Math.Round(Math.Clamp((v - 1) / 9, 0, 1) * 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    async Task SetPills(bool on)
-    {
-        _pills = on;
-        await JS.InvokeVoidAsync("mt.store.set", ViewKey, on ? "pills" : "pain");
-    }
-
-    static string PillHeat(int n) => Math.Round(Math.Clamp((n - 1) / (double)(PillsMax - 1), 0, 1) * 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
-
-    static string Pills(int n) => n == 0 ? "No pills" : n == 1 ? "1 pill" : $"{n} pills";
-
-    // Cell / badge colouring for the current view.
-    string Cls(DayInfo? info) => _pills
-        ? info is null ? "empty" : info.Meds > 0 ? "pain" + (info.Meds >= 3 ? " hot" : "") : "none"
-        : CellClass(info) + (info?.Peak >= 6 ? " hot" : "");
-
-    string? Style(DayInfo? info) => _pills
-        ? info?.Meds > 0 ? $"--p:{PillHeat(info.Meds)}" : null
-        : info?.Peak is double p ? $"--p:{Heat(p)}" : null;
-
     static string CellClass(DayInfo? info) => info switch
     {
         null => "empty",
@@ -246,10 +188,10 @@
 
     static string LongDate(DateOnly d) => $"{Weekdays[(int)d.DayOfWeek]}, {Months[d.Month - 1]} {d.Day}, {d.Year}";
 
-    string AriaLabel(DateOnly d, DayInfo? info) =>
-        _pills ? $"{LongDate(d)}: " + (info is null ? "not logged" : Pills(info.Meds).ToLowerInvariant()) :
+    static string AriaLabel(DateOnly d, DayInfo? info) =>
         $"{LongDate(d)}: " + (info?.Peak is double p ? $"pain {JournalEditor.FormatValue(p)}"
-            : info?.Kind == DayKind.Sick ? "sick" : info is null ? "not logged" : "no migraine");
+            : info?.Kind == DayKind.Sick ? "sick" : info is null ? "not logged" : "no migraine")
+        + (info?.Meds > 0 ? ", took pills" : "");
 
     static string Headline(DayInfo? info) => info switch
     {
@@ -261,7 +203,7 @@
         _ => "No migraine",
     };
 
-    static string Facts(DayInfo info, bool pills = true)
+    static string Facts(DayInfo info)
     {
         var parts = new List<string>();
         if (info.Woke) parts.Add("Woke with it");
@@ -270,7 +212,7 @@
             int hr = (int)h, min = (int)Math.Round((h - hr) * 60);
             parts.Add("Started " + JournalEditor.FormatTime(new DateTime(2000, 1, 1, hr % 24, min % 60, 0)));
         }
-        if (pills && info.Meds > 0) parts.Add(info.Meds == 1 ? "1 pill" : $"{info.Meds} pills");
+        if (info.Meds > 0) parts.Add(info.Meds == 1 ? "1 pill" : $"{info.Meds} pills");
         return string.Join(" · ", parts);
     }
 
