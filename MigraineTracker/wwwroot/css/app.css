@@ -27,6 +27,15 @@
     --tabbar-h: 48px;
     /* Below the tabs. Most of the inset is unused space around the iPhone home bar, so keep only what clears it. */
     --tabbar-pad: max(4px, calc(env(safe-area-inset-bottom) - 22px));
+    /* iPhone Duo side rail (status bar column beside the camera). Since Apple stopped leaving a gap, web apps
+       run under it and get its width as a left/right safe-area inset. Only devices that index.html marks
+       html.duo use it; everywhere else these stay 0 and nothing moves. Gutters become max(gutter, rail), so
+       content only moves by what the rail needs beyond the gutter it already had. */
+    --rail-l: 0px;
+    --rail-r: 0px;
+    --shell-gap: max(0px, (100vw - 560px) / 2); /* empty space beside the centered column */
+    --rail-l-in: max(0px, calc(var(--rail-l) - var(--shell-gap)));
+    --rail-r-in: max(0px, calc(var(--rail-r) - var(--shell-gap)));
     --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
 }
 
@@ -66,6 +75,11 @@
     --heat-lo: color-mix(in oklab, var(--accent) 18%, #1c1c1a);
     --heat-hi: color-mix(in oklab, var(--accent) 85%, #fff);
     --hot-ink: #101412;
+}
+
+html.duo {
+    --rail-l: env(safe-area-inset-left, 0px);
+    --rail-r: env(safe-area-inset-right, 0px);
 }
 
 * { box-sizing: border-box; }
@@ -108,7 +122,7 @@ h1:focus { outline: none; }
     display: flex;
     border-top: 1px solid var(--line);
     background: var(--surface);
-    padding-bottom: var(--tabbar-pad);
+    padding: 0 var(--rail-r-in) var(--tabbar-pad) var(--rail-l-in);
 }
 
 .tab {
@@ -135,7 +149,7 @@ h1:focus { outline: none; }
 .sync-dot.syncing, .sync-dot.pending { background: var(--warn); }
 .sync-dot.error { background: var(--bad); }
 
-.page-pad { padding: 12px 16px 24px; }
+.page-pad { padding: 12px max(16px, var(--rail-r-in)) 24px max(16px, var(--rail-l-in)); }
 .title { font-size: 28px; font-weight: 700; margin: 4px 0 12px; letter-spacing: -0.01em; }
 
 .chip {
@@ -157,7 +171,7 @@ h1:focus { outline: none; }
     flex-direction: column;
     gap: 12px;
     height: 100%;
-    padding: 12px 16px 16px;
+    padding: 12px max(16px, var(--rail-r-in)) 16px max(16px, var(--rail-l-in));
     position: relative;
 }
 
@@ -215,7 +229,7 @@ h1:focus { outline: none; }
 
 .toast {
     position: absolute;
-    left: 16px; right: 16px; bottom: 12px;
+    left: max(16px, var(--rail-l-in)); right: max(16px, var(--rail-r-in)); bottom: 12px;
     display: flex; align-items: center; gap: 12px;
     background: var(--text); color: var(--bg);
     border-radius: 14px;
@@ -229,7 +243,7 @@ h1:focus { outline: none; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
 
 /* ---------- Notes ---------- */
-.notes { display: flex; flex-direction: column; height: 100%; padding: 12px 16px 0; }
+.notes { display: flex; flex-direction: column; height: 100%; padding: 12px max(16px, var(--rail-r-in)) 0 max(16px, var(--rail-l-in)); }
 .notes-bar { display: flex; align-items: center; justify-content: space-between; }
 .sheet {
     flex: 1;
@@ -403,7 +417,7 @@ code { font-size: 14px; }
 
 .day-sheet {
     position: fixed; z-index: 21;
-    left: 12px; right: 12px;
+    left: max(12px, var(--rail-l-in)); right: max(12px, var(--rail-r-in));
     bottom: calc(var(--tabbar-h) + var(--tabbar-pad) + 10px);
     max-width: 520px; margin: 0 auto;
     background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
@@ -437,19 +451,22 @@ code { font-size: 14px; }
         justify-content: flex-start;
         gap: 4px;
         width: 92px;
-        padding: 20px 8px;
+        padding: 20px 8px 20px max(8px, var(--rail-l));
         border-top: 0;
         border-right: 1px solid var(--line);
     }
     .tab { flex: 0 0 auto; height: 64px; border-radius: 12px; font-size: 12px; }
     .tab.active { background: var(--surface-2); }
-    .page-pad, .home, .notes { padding: 24px 32px; }
+    .page-pad, .home, .notes { padding: 24px max(32px, var(--rail-r)) 24px 32px; }
     .title { font-size: 32px; }
     .viz-stats { grid-template-columns: repeat(5, 1fr); }
     .viz-patterns { grid-template-columns: repeat(3, 1fr); }
     .settings { max-width: 720px; }
-    .day-sheet { bottom: 24px; left: auto; right: 24px; width: 420px; }
+    .day-sheet { bottom: 24px; left: auto; right: max(24px, var(--rail-r)); width: 420px; }
     .sheet { font-size: 16px; }
+}
+@media (min-width: 600px) {
+    :root { --shell-gap: 0px; } /* the column is full width from here up */
 }
 @media (min-width: 600px) and (max-width: 899px) {
     .shell { max-width: none; }
@@ -462,7 +479,7 @@ code { font-size: 14px; }
     background: #ffe8a8; color: #222;
     bottom: 0; left: 0; right: 0;
     display: none; position: fixed; z-index: 1000;
-    padding: .6rem 1.25rem calc(.7rem + env(safe-area-inset-bottom));
+    padding: .6rem max(1.25rem, var(--rail-r)) calc(.7rem + env(safe-area-inset-bottom)) max(1.25rem, var(--rail-l));
     box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.2);
 }
 #blazor-error-ui .dismiss { cursor: pointer; position: absolute; right: .75rem; top: .5rem; }
