@@ -191,6 +191,21 @@ public static partial class JournalParser
     [GeneratedRegex(@"(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?", RegexOptions.IgnoreCase)]
     private static partial Regex HourRx();
 
+    [GeneratedRegex(@"\b(?:ibuprofen|tylenol|excedrin)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex PillRx();
+
+    /// <summary>
+    /// Pill entries (Ibuprofen, Tylenol, Excedrin) on the <paramref name="days"/> days ending today, today included.
+    /// Each mention on a line is one pill; text in parentheses is ignored, as it is for meds.
+    /// </summary>
+    public static int PillsInLastDays(Journal j, DateOnly today, int days = 7)
+    {
+        var from = today.AddDays(-(days - 1));
+        return j.Days
+            .Where(d => d.Date >= from && d.Date <= today)
+            .Sum(d => PillRx().Matches(ParensRx().Replace(d.Content, " ")).Count);
+    }
+
     /// <summary>Highest Emgality number in the newest Emgality marker, e.g. "Emgality 9 + 10" → 10.</summary>
     public static int? LastEmgalityNumber(Journal j)
     {

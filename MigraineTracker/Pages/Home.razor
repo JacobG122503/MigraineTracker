@@ -36,6 +36,8 @@
         </form>
     }
 
+    <div class="pill-week @(PillsThisWeek >= PillLimit ? "over" : "")" role="status">Pills this week: @PillsThisWeek/@PillLimit</div>
+
     @if (_toast is not null)
     {
         <div class="toast" role="status">
@@ -71,7 +73,12 @@
         }
     }
 
-    bool HasPain => !string.IsNullOrWhiteSpace(_value);
+    const int PillLimit = 3;
+
+    // Today and the 6 days before it.
+    int PillsThisWeek => _today == default ? 0 : JournalParser.PillsInLastDays(Store.Journal, _today, 7);
+
+    bool HasPain =>!string.IsNullOrWhiteSpace(_value);
     bool HasNote => _noteOpen && !string.IsNullOrWhiteSpace(_note);
     bool CanLog => HasPain || HasNote || _emgality || _meds.Count > 0;
 
