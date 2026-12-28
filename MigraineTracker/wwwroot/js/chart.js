@@ -29,7 +29,7 @@ const PILL_FAST = 7; // pill trend: wider, since daily pill counts are spiky
 const PILL_SLOW = 30;
 const PILL_BARS_PPD = 2; // below this many px per day, pills view drops the daily columns and fits the trend
 const ACT_FAST = 10; // activity trend: migraine days per week
-const ACT_SLOW = 30;
+const ACT_SLOW = 20; // effective window is about 3.5 sigma: ~5 weeks vs ~10 weeks
 const ACT_TICKS_PPD = 1.5; // below this many px per day, the per-migraine ticks are dropped
 const METRICS = ['activity', 'pain', 'both', 'pills'];
 const HEAVY = 3;     // pills in one day that count as a heavy pill day
@@ -108,8 +108,11 @@ function prepare(payload) {
     smoothMean(m, mf, PILL_FAST);
     smoothMean(m, ms, PILL_SLOW);
     const hit = v.map(x => x > 0 ? 7 : 0), af = new Float64Array(n), as = new Float64Array(n); // 7: per day -> per week
-    smoothMean(hit, af, ACT_FAST);
-    smoothMean(hit, as, ACT_SLOW);
+    // Until something is logged today, today is unknown rather than migraine-free: carry yesterday's trend forward.
+    const known = n > 1 && !(v[n - 1] > 0) && (byDay.get(today)?.k ?? 'None') === 'None' ? n - 1 : n;
+    smoothMean(hit.subarray(0, known), af, ACT_FAST);
+    smoothMean(hit.subarray(0, known), as, ACT_SLOW);
+    if (known < n) { af[n - 1] = af[n - 2]; as[n - 1] = as[n - 2]; }
     const shots = payload.markers.map(m => ({ d: m.d + 1, label: m.label })).sort((x, y) => x.d - y.d);
     return { byDay, first, end, v, f, s, m, mf, ms, af, as, shots };
 }
