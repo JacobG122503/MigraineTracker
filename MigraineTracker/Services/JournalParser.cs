@@ -206,6 +206,13 @@ public static partial class JournalParser
             .Sum(d => PillRx().Matches(ParensRx().Replace(d.Content, " ")).Count);
     }
 
+    /// <summary>Names of the meds on a line, one per dose, e.g. ["Ibuprofen", "Ibuprofen"]. Same rules as <see cref="DayEntry.Meds"/>.</summary>
+    public static string[] MedNamesOn(DayEntry d) =>
+        d.Meds == 0 ? [] : MedRx().Matches(ParensRx().Replace(d.Content, " "))
+            .Select(m => m.Value.Split(' ', '\t')[0].ToLowerInvariant())
+            .Select(n => char.ToUpperInvariant(n[0]) + n[1..])
+            .ToArray();
+
     /// <summary>Highest Emgality number in the newest Emgality marker, e.g. "Emgality 9 + 10" → 10.</summary>
     public static int? LastEmgalityNumber(Journal j)
     {

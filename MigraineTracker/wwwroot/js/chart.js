@@ -14,6 +14,8 @@
 // per week / month.
 // Pinch / drag (touch) or wheel / drag (mouse) to zoom and pan; tap or hover for details.
 
+import { mountInsights } from './insights.js';
+
 const NS = 'http://www.w3.org/2000/svg';
 const DAY = 86400000;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -89,10 +91,10 @@ function prepare(payload) {
     const byDay = new Map();
     for (const d of payload.days) {
         const cur = byDay.get(d.d);
-        if (!cur) byDay.set(d.d, { v: d.v ?? 0, k: d.k, t: [d.t], meds: d.meds, w: d.w, hr: d.hr });
+        if (!cur) byDay.set(d.d, { v: d.v ?? 0, k: d.k, t: [d.t], meds: d.meds, w: d.w, hr: d.hr, s: d.s, names: d.names ?? [] });
         else {
             cur.v = Math.max(cur.v, d.v ?? 0); cur.t.push(d.t); cur.meds += d.meds;
-            cur.w ||= d.w; cur.hr ??= d.hr;
+            cur.w ||= d.w; cur.hr ??= d.hr; cur.s ??= d.s; cur.names = [...cur.names, ...(d.names ?? [])];
             if (d.k === 'Migraine') cur.k = d.k;
         }
     }
@@ -114,7 +116,7 @@ function prepare(payload) {
     smoothMean(hit.subarray(0, known), as, ACT_SLOW);
     if (known < n) { af[n - 1] = af[n - 2]; as[n - 1] = as[n - 2]; }
     const shots = payload.markers.map(m => ({ d: m.d + 1, label: m.label })).sort((x, y) => x.d - y.d);
-    return { byDay, first, end, v, f, s, m, mf, ms, af, as, shots };
+    return { byDay, first, end, v, f, s, m, mf, ms, af, as, shots, known };
 }
 
 /** Everything the stat panels show, for days a..b inclusive. */
@@ -248,6 +250,7 @@ export function mount(root, payload, initialMetric = 'activity') {
     const tiles = h('div', { class: 'viz-stats' }, root);
     const patterns = h('div', { class: 'viz-patterns' }, root);
     const monthsBox = h('div', { class: 'viz-months' }, root);
+    const insights = mountInsights(h('div', { class: 'dd' }, root));
 
     const clipId = `viz-clip-${Math.random().toString(36).slice(2)}`;
     let data = prepare(payload);
@@ -391,7 +394,10 @@ export function mount(root, payload, initialMetric = 'activity') {
         renderTip(weekly);
 
         const k = `${metric}|${s.days}|${Math.ceil(x0 - 0.5)}|${data.v.length}|${data.end}`;
-        if (k !== statsKey) { statsKey = k; renderStats(s); }
+        if (k !== statsKey) {
+            statsKey = k; renderStats(s);
+            insights.setRange(data, Math.ceil(x0 - 0.5), Math.floor(x1 - 0.5));
+        }
     }
 
     // Month columns + header (year row, month row), like Happy Scale.
@@ -871,6 +877,6 @@ export function mount(root, payload, initialMetric = 'activity') {
             if (keepEnd) { const s = x1 - x0; x1 = data.end; x0 = x1 - s; }
             clamp(); schedule();
         },
-        dispose() { ro.disconnect(); window.removeEventListener('resize', schedule); cancelAnimationFrame(raf); root.replaceChildren(); },
+        dispose() { insights.dispose(); ro.disconnect(); window.removeEventListener('resize', schedule); cancelAnimationFrame(raf); root.replaceChildren(); },
     };
 }

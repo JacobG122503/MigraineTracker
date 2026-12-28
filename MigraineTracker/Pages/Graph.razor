@@ -57,6 +57,8 @@
                 k = d.Kind.ToString(),
                 t = d.Line.Trim(),
                 meds = d.Meds,
+                s = d.Start,
+                names = JournalParser.MedNamesOn(d),
                 w = d.Woke,
                 hr = d.StartHour,
             }).ToArray(),
