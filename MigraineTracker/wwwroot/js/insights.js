@@ -27,7 +27,19 @@ function el(tag, attrs, parent, text) {
     return e;
 }
 
+// Resolves once the styles are in, so the cards are never drawn unstyled (say, new code beside an older cached app.css).
+let styles;
+const loadStyles = () => styles ??= new Promise(done => {
+    const link = el('link', { rel: 'stylesheet', href: 'css/deep-dive.css' });
+    link.onload = () => done(true);
+    link.onerror = () => { link.remove(); styles = null; done(false); };
+    document.head.appendChild(link);
+});
+
 export function mountInsights(root) {
+    root.hidden = true;
+    let styled = false, gone = false;
+    loadStyles().then(ok => { if (gone || !ok) return; styled = true; root.hidden = false; draw(true); });
     let data = null, rangeA = 0, rangeB = 0, scope = 'all', timer = 0, width = 0, drawn = '';
     try { if (localStorage.getItem('mt.deepScope') === 'range') scope = 'range'; } catch { }
 
@@ -187,7 +199,7 @@ export function mountInsights(root) {
     }
 
     function draw(force) {
-        if (!data) return;
+        if (!data || !styled) return;
         btns.forEach(([k, b]) => { b.classList.toggle('active', k === scope); b.setAttribute('aria-pressed', k === scope); });
         const a = scope === 'all' ? data.first : rangeA, b = scope === 'all' ? data.end : rangeB, key = `${scope}|${a}|${b}`;
         if (!force && key === drawn) return;
@@ -406,6 +418,6 @@ export function mountInsights(root) {
             data = d; rangeA = a; rangeB = b;
             later();
         },
-        dispose() { clearTimeout(timer); ro.disconnect(); },
+        dispose() { gone = true; clearTimeout(timer); ro.disconnect(); },
     };
 }

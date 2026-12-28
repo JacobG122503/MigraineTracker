@@ -70,7 +70,18 @@
     </div>
     <script src="js/app.js"></script>
     <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
-    <script>navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' });</script>
+    <script>
+        // When an update takes over, reload so the page never mixes old and new files. Not while something is being
+        // typed: then wait until the app is put away. (No controller yet = first install, nothing to reload.)
+        if (navigator.serviceWorker.controller) {
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+                const typing = () => /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) || [...document.querySelectorAll('textarea, input:not([type=file])')].some(e => e.value !== e.defaultValue);
+                if (!typing()) location.reload();
+                else document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && !typing()) location.reload(); });
+            }, { once: true });
+        }
+        navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' });
+    </script>
 </body>
 
 </html>

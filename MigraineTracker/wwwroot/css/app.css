@@ -114,6 +114,7 @@ h1:focus { outline: none; }
 .screen {
     flex: 1;
     min-height: 0;
+    overflow-x: hidden; /* never slide sideways */
     overflow-y: auto;
     padding-top: env(safe-area-inset-top);
 }
@@ -314,7 +315,7 @@ code { font-size: 14px; }
 .key-sev { width: 10px; height: 10px; border-radius: 2px; background: var(--frq-sev); }
 .key-shot { width: 0; height: 12px; border-left: 1.5px dotted var(--text-3); }
 .viz-plot { position: relative; }
-.viz-svg { display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
+.viz-svg { display: block; touch-action: pan-y; /* up/down scrolls the page; sideways and pinch go to the chart */ user-select: none; -webkit-user-select: none; }
 .viz-grid line { stroke: var(--grid); stroke-width: 1; }
 .viz-grid line.base { stroke: var(--text-3); }
 .viz-grid line.month { stroke: var(--grid); }
@@ -374,84 +375,12 @@ code { font-size: 14px; }
 .hbar-track { height: 10px; }
 .hbar-fill { display: block; height: 100%; min-width: 2px; background: var(--series-1); border-radius: 0 4px 4px 0; }
 .hbar-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
-.viz-months { margin-top: 10px; overflow-x: auto; }
+.viz-months { margin-top: 10px; overflow-x: auto; overflow-y: hidden; }
 .viz-months table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; margin-top: 8px; }
 .viz-months th { text-align: right; font-size: 12px; color: var(--text-3); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); }
 .viz-months td { text-align: right; padding: 6px; border-bottom: 1px solid var(--line); }
 .viz-months th:first-child, .viz-months td:first-child { text-align: left; padding-left: 0; }
 .viz-months tr:last-child td { border-bottom: 0; }
-
-/* ---------- Deep dive (stats under the graph) ---------- */
-.dd { position: relative; margin-top: 28px; }
-.dd-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.dd-top h2 { font-size: 24px; margin: 0; }
-.dd-sub { font-size: 14px; color: var(--text-2); margin: 8px 0 0; }
-.dd-section { margin-top: 22px; }
-.dd-h { font-size: 18px; margin: 0 0 8px; }
-.dd-h + .viz-note { margin-top: -4px; }
-.dd-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.dd-grid > * { min-width: 0; }
-.viz-box h4 { font-size: 16px; margin: 0 0 6px; }
-.viz-box h4 + .viz-note { margin-top: -4px; }
-.dd-foot { font-size: 12px; line-height: 1.45; color: var(--text-2); margin: 8px 0 0; }
-.dd-fine { font-size: 12px; line-height: 1.5; color: var(--text-3); margin: 16px 0 0; }
-.dd-badge { display: inline-block; font-size: 11px; font-weight: 700; line-height: 1.3; padding: 2px 8px; border-radius: 20px; white-space: nowrap; background: var(--surface-2); color: var(--text-2); }
-.dd-badge.strong { background: var(--accent); color: var(--accent-ink); }
-.dd-badge.good { background: var(--good-fill); color: var(--text); }
-.dd-badge.weak { box-shadow: inset 0 0 0 1px var(--text-3); background: none; }
-.dd-findings { list-style: none; margin: 0; padding: 0; }
-.dd-findings li { display: grid; grid-template-columns: 1fr; justify-items: start; gap: 4px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.4; }
-.dd-findings li:first-child { border-top: 0; padding-top: 2px; }
-.dd-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
-.dd-stats.three { grid-template-columns: repeat(3, 1fr); }
-.dd-stat b { display: block; font-size: 24px; line-height: 1.1; }
-.dd-stat span { display: block; font-size: 13px; margin-top: 2px; }
-.dd-stat small { display: block; font-size: 12px; color: var(--text-3); }
-.dd-hbar { grid-template-columns: 118px 1fr 40px; }
-.dd-hbar .hbar-track { position: relative; }
-.dd-hbar.on .hbar-label { color: var(--text); font-weight: 650; }
-.hbar-fill.dim { opacity: .4; }
-.whisk { position: absolute; top: 50%; height: 2px; margin-top: -1px; background: var(--text); opacity: .75; }
-.dd-cols { display: flex; align-items: stretch; gap: 2px; border-bottom: 1px solid var(--text-3); }
-.dd-col { flex: 1; min-width: 0; position: relative; display: flex; align-items: flex-end; }
-.dd-col i { display: block; width: 100%; background: var(--series-1); border-radius: 3px 3px 0 0; }
-.dd-col i.dim { opacity: .4; }
-.dd-col.on { background: var(--surface-2); }
-.dd-collabels { display: flex; gap: 2px; font-size: 11px; color: var(--text-3); margin-top: 4px; font-variant-numeric: tabular-nums; }
-.dd-collabels span { flex: 1 1 0; width: 0; display: flex; justify-content: center; white-space: nowrap; }
-.dd-acf { display: flex; gap: 2px; height: 110px; background: linear-gradient(var(--text-3), var(--text-3)) center / 100% 1px no-repeat; }
-.dd-acf .dd-col i { position: absolute; left: 0; border-radius: 0; }
-.dd-heat { display: grid; grid-template-columns: 34px repeat(5, minmax(0, 1fr)); gap: 3px; font-size: 12px; }
-.dd-heat span { color: var(--text-3); display: flex; align-items: center; }
-.dd-heat .h { justify-content: center; }
-.dd-heat b { height: 26px; border-radius: 5px; display: grid; place-items: center; font-weight: 600; color: var(--text); background: color-mix(in oklab, var(--heat-hi) var(--p), var(--heat-lo)); }
-.dd-heat b.hot { color: var(--hot-ink); }
-.dd-heat b.zero { background: var(--surface-2); }
-.dd-heat b.on { outline: 2px solid var(--text); }
-.dd-table.viz-months { margin: 0; padding: 0; border: 0; background: none; }
-.dd-table.viz-months table { margin-top: 0; }
-.dd-svg { display: block; max-width: 100%; }
-.dd-line { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.dd-line.old { stroke: var(--text-3); stroke-width: 1.5; opacity: .7; }
-.dd-name { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; fill: var(--text); font-size: 11px; font-weight: 700; }
-.dd-name.old { fill: var(--text-3); font-weight: 600; }
-.dd-band { fill: var(--series-1); opacity: .16; }
-.dd-guide { stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 4 4; }
-.dd-guide-label { fill: var(--text-2); font-size: 10px; font-weight: 600; }
-.dd-hit { fill: transparent; }
-.dd-hit.on { fill: var(--text-3); opacity: .3; }
-.dd-dot { fill: var(--series-1); stroke: var(--surface); stroke-width: 1.5; }
-.dd-dot.on { stroke: var(--text); }
-.dd-records { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 12px; margin: 0; }
-.dd-records dt { font-size: 12px; color: var(--text-2); }
-.dd-records dd { margin: 2px 0 0; font-size: 18px; font-weight: 700; }
-.dd-records small { font-size: 12px; color: var(--text-3); }
-.dd-tip { position: absolute; z-index: 5; max-width: min(260px, 90%); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; font-size: 13px; line-height: 1.35; box-shadow: 0 4px 16px rgb(0 0 0 / .14); pointer-events: none; }
-@media (min-width: 600px) {
-    .dd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .dd-grid > .wide { grid-column: 1 / -1; }
-    .dd-findings li { grid-template-columns: 130px 1fr; gap: 12px; }
-}
 
 /* ---------- Theme picker ---------- */
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px; }
@@ -472,7 +401,7 @@ code { font-size: 14px; }
 .cal-swatch.sick { background: repeating-linear-gradient(45deg, var(--text-3) 0 2px, var(--surface-2) 2px 4px); }
 .cal-swatch.empty { background: transparent; border: 1px dashed var(--text-3); }
 .cal-months { display: flex; flex-direction: column; gap: 22px; padding-bottom: 190px; } /* room to scroll past the day sheet */
-.page-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.page-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .page-top .seg button { padding: 6px clamp(8px, 2.6vw, 16px); font-size: 14px; }
 /* Same badge on every day, whatever the cell colour. */
 .cal-pill { position: absolute; right: 3px; bottom: 3px; width: 18px; height: 18px; padding: 3px; border-radius: 50%; background: var(--surface); color: var(--text); fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; box-shadow: 0 0 0 1px var(--line); }
