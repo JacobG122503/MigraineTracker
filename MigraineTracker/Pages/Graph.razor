@@ -9,37 +9,40 @@
     <div class="page-top">
         <h1 class="title">History</h1>
         <div class="seg" role="group" aria-label="Show">
-            <button type="button" class="@(_pills ? "" : "active")" aria-pressed="@(!_pills)" @onclick="() => SetPills(false)">Pain</button>
-            <button type="button" class="@(_pills ? "active" : "")" aria-pressed="@_pills" @onclick="() => SetPills(true)">Pills</button>
+            @foreach (var (key, label) in Views)
+            {
+                <button type="button" class="@(_view == key ? "active" : "")" aria-pressed="@(_view == key ? "true" : "false")" @onclick="() => SetView(key)">@label</button>
+            }
         </div>
     </div>
     <div class="viz-root" @ref="_root"></div>
 </div>
 
 @code {
-    const string ViewKey = "mt.view";   // shared with the Calendar page: "pain" or "pills"
+    // Not the older "mt.view" key: it only knew pain / pills, and would keep the activity default from showing.
+    const string ViewKey = "mt.graphView";
+    static readonly (string Key, string Label)[] Views = [("activity", "Activity"), ("pain", "Pain"), ("both", "Both"), ("pills", "Pills")];
 
     ElementReference _root;
     IJSObjectReference? _module, _chart;
-    bool _pills;
+    string _view = "activity";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
-        _pills = await JS.InvokeAsync<string?>("mt.store.get", ViewKey) == "pills";
+        var saved = await JS.InvokeAsync<string?>("mt.store.get", ViewKey);
+        if (Views.Any(v => v.Key == saved)) _view = saved!;
         _module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/chart.js");
-        _chart = await _module.InvokeAsync<IJSObjectReference>("mount", _root, Payload(), Metric);
+        _chart = await _module.InvokeAsync<IJSObjectReference>("mount", _root, Payload(), _view);
         Store.Changed += OnChanged;
         StateHasChanged();
     }
 
-    string Metric => _pills ? "pills" : "pain";
-
-    async Task SetPills(bool on)
+    async Task SetView(string view)
     {
-        _pills = on;
-        await JS.InvokeVoidAsync("mt.store.set", ViewKey, Metric);
-        if (_chart is not null) await _chart.InvokeVoidAsync("setMetric", Metric);
+        _view = view;
+        await JS.InvokeVoidAsync("mt.store.set", ViewKey, view);
+        if (_chart is not null) await _chart.InvokeVoidAsync("setMetric", view);
     }
 
     object Payload()

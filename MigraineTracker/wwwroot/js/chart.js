@@ -1,4 +1,9 @@
-// Migraine history in two panels that share one time axis:
+// Migraine history. Every view is panels stacked on one shared time axis.
+// Activity view (metric 'activity', the default): how often migraines happen. Panel 1 is a smooth trend of
+// migraine days per week (every day counts, so fewer migraines pulls it down) with a tick under it per
+// migraine day; panel 2 is the same severity-stacked bars as the pain view.
+// Both view (metric 'both'): the activity trend above the pain trend.
+// Pain view (metric 'pain'):
 //  1. Pain on migraine days: a dot per migraine day, a smooth trend of pain on migraine days only
 //     (pain-free days don't drag it down), a band vs the slower 2-month trend (green better, red worse)
 //     and a dashed line at the range's average pain on migraine days.
@@ -23,6 +28,10 @@ const MODERATE = 4;
 const PILL_FAST = 7; // pill trend: wider, since daily pill counts are spiky
 const PILL_SLOW = 30;
 const PILL_BARS_PPD = 2; // below this many px per day, pills view drops the daily columns and fits the trend
+const ACT_FAST = 10; // activity trend: migraine days per week
+const ACT_SLOW = 30;
+const ACT_TICKS_PPD = 1.5; // below this many px per day, the per-migraine ticks are dropped
+const METRICS = ['activity', 'pain', 'both', 'pills'];
 const HEAVY = 3;     // pills in one day that count as a heavy pill day
 
 const utc = d => new Date(d * DAY);
@@ -60,7 +69,7 @@ function smoothSeverity(src, out, sigma) {
     }
 }
 
-// Centred Gaussian average over every day (zeros included): pills per day.
+// Centred Gaussian average over every day (zeros included): pills per day, migraine days per week.
 function smoothMean(src, out, sigma) {
     const r = Math.ceil(sigma * 3), w = [];
     for (let k = -r; k <= r; k++) w.push(Math.exp(-(k * k) / (2 * sigma * sigma)));
@@ -98,14 +107,18 @@ function prepare(payload) {
     for (let i = 0; i < n; i++) m[i] = byDay.get(first + i)?.meds ?? 0;
     smoothMean(m, mf, PILL_FAST);
     smoothMean(m, ms, PILL_SLOW);
+    const hit = v.map(x => x > 0 ? 7 : 0), af = new Float64Array(n), as = new Float64Array(n); // 7: per day -> per week
+    smoothMean(hit, af, ACT_FAST);
+    smoothMean(hit, as, ACT_SLOW);
     const shots = payload.markers.map(m => ({ d: m.d + 1, label: m.label })).sort((x, y) => x.d - y.d);
-    return { byDay, first, end, v, f, s, m, mf, ms, shots };
+    return { byDay, first, end, v, f, s, m, mf, ms, af, as, shots };
 }
 
 /** Everything the stat panels show, for days a..b inclusive. */
 function summarize(data, a, b) {
     const r = {
         days: 0, mig: 0, sum: 0, migSum: 0, severe: 0, meds: 0, worst: 0, worstDay: null,
+        moderate: 0, streak: 0, streakFrom: null, streakTo: null,
         woke: 0, longestFree: 0, freeFrom: null, freeTo: null,
         pillDays: 0, heavy: 0, maxPills: 0, maxPillsDay: null, migMeds: 0, migTreated: 0,
         longestPillFree: 0, pillFreeFrom: null, pillFreeTo: null,
@@ -115,7 +128,7 @@ function summarize(data, a, b) {
         byPain: { 'No pain': { n: 0, meds: 0 }, 'Mild': { n: 0, meds: 0 }, 'Moderate': { n: 0, meds: 0 }, 'Severe': { n: 0, meds: 0 } },
         months: [],
     };
-    let run = 0, runStart = null, shotIdx = -1, pillRun = 0, pillRunStart = null;
+    let hitRun = 0, run = 0, runStart = null, shotIdx = -1, pillRun = 0, pillRunStart = null;
     let month = null;
     for (let d = a; d <= b; d++) {
         const i = d - data.first;
@@ -152,6 +165,9 @@ function summarize(data, a, b) {
             r.weekday[wd].mig++;
             if (cyc) cyc.mig++;
             if (v >= SEVERE) r.severe++;
+            if (v >= MODERATE) r.moderate++;
+            hitRun++;
+            if (hitRun > r.streak) { r.streak = hitRun; r.streakFrom = d - hitRun + 1; r.streakTo = d; }
             if (v > r.worst) { r.worst = v; r.worstDay = d; }
             if (info?.w) { r.woke++; r.tod.Woke++; }
             else if (info?.hr != null) {
@@ -160,6 +176,7 @@ function summarize(data, a, b) {
             }
             run = 0;
         } else {
+            hitRun = 0;
             if (run === 0) runStart = d;
             run++;
             if (run > r.longestFree) { r.longestFree = run; r.freeFrom = runStart; r.freeTo = d; }
@@ -168,8 +185,9 @@ function summarize(data, a, b) {
     return r;
 }
 
-export function mount(root, payload, initialMetric = 'pain') {
-    let metric = initialMetric === 'pills' ? 'pills' : 'pain';
+export function mount(root, payload, initialMetric = 'activity') {
+    const validMetric = m => METRICS.includes(m) ? m : 'activity';
+    let metric = validMetric(initialMetric);
     root.replaceChildren();
     const ranges = h('div', { class: 'viz-ranges', role: 'group', 'aria-label': 'Time range' }, root);
     const span = h('div', { class: 'viz-span' }, root);
@@ -204,13 +222,19 @@ export function mount(root, payload, initialMetric = 'pain') {
             key('key-pill', 'Pills per week / month');
             return;
         }
-        if (mode === 'trend') {
+        if (metric === 'activity' || metric === 'both') {
+            key('key-line', 'Trend');
+            if (metric === 'both') key('key-dot', 'Migraine day');
+            key('key-dash', 'Range average');
+            key('key-good', 'Better than 2-month trend'); key('key-bad', 'Worse');
+        } else if (mode === 'trend') {
             key('key-line', 'Pain trend'); key('key-dot', 'Migraine day'); key('key-dash', 'Range average');
             key('key-good', 'Better than 2-month trend'); key('key-bad', 'Worse');
         } else {
             key('key-dotline', 'Migraine day'); key('key-dash', 'Range average');
         }
         key('key-shot', 'Preventive shot');
+        if (metric === 'both' && ppd() < ACT_TICKS_PPD) return; // nothing colored by severity on screen
         key('key-mild', 'Mild (<4)'); key('key-mod', 'Moderate (4–5.5)'); key('key-sev', 'Severe (6+)');
     }
     const plot = h('div', { class: 'viz-plot' }, card);
@@ -237,7 +261,7 @@ export function mount(root, payload, initialMetric = 'pain') {
     const plotW = () => W - M.left - M.right;
     const ppd = () => plotW() / (x1 - x0);
     const sx = d => M.left + (d - x0) * ppd();
-    // Panel geometry, set in render(): severity panel [sevTop, sevBot], frequency panel [frqTop, frqBot].
+    // Panel geometry, set in render(): the trend panel being drawn [sevTop, sevBot], bar panel [frqTop, frqBot].
     let yMax = 10, sevTop = 0, sevBot = 0, frqTop = 0, frqBot = 0, buckets = [];
     const sy = v => sevTop + (1 - v / yMax) * (sevBot - sevTop);
     const fullSpan = () => Math.max(MIN_SPAN, data.end - data.first);
@@ -317,46 +341,58 @@ export function mount(root, payload, initialMetric = 'pain') {
         btns.forEach(b => b.classList.toggle('active', +b.dataset.days === activeRange));
         modeBtns.forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
         renderLegend();
-        const scatter = mode === 'scatter';
-        const pills = metric === 'pills';
-        const V = pills ? data.m : data.v, F = pills ? data.mf : data.f, S = pills ? data.ms : data.s;
-        const pillCols = pills && !scatter && ppd() >= PILL_BARS_PPD;
-        const trendOnly = pills && !scatter && !pillCols;
-        svg.setAttribute('aria-label', pills ? 'Pill usage chart' : 'Migraine pain trend chart');
+        const pills = metric === 'pills', both = metric === 'both';
+        const styled = metric === 'pain' || pills;       // the views that offer Trend / Scatter
+        modes.style.display = styled ? '' : 'none';
+        svg.setAttribute('aria-label', {
+            activity: 'Migraine activity chart: migraine days per week', pain: 'Migraine pain trend chart',
+            both: 'Migraine activity and pain trend chart', pills: 'Pill usage chart',
+        }[metric]);
 
         const frqH = Math.round(Math.max(72, H * 0.24));
-        sevTop = M.top; frqBot = H - M.bottom; frqTop = frqBot - frqH; sevBot = frqTop - 30;
+        frqBot = H - M.bottom; frqTop = frqBot - frqH;
 
         const p = ppd();
         const lo = Math.max(data.first, Math.floor(x0)), hi = Math.min(data.end - 1, Math.ceil(x1));
-        const ilo = lo - data.first, ihi = hi - data.first;
 
-        // Scale: fit to the worst visible day, at least 0–6 for pain and 0–4 for pills.
-        let top = 0;
-        for (let i = ilo; i <= ihi; i++) top = Math.max(top, trendOnly ? 0 : V[i], F[i] || 0);
-        let yStep = 2;
-        if (trendOnly) {
-            // Zoomed out: fit the pills-per-day trend itself (and the range average).
-            yMax = Math.max(1, Math.ceil(top * 2) / 2);
-            yStep = yMax <= 2 ? 0.5 : 1;
-            yMax = Math.ceil(yMax / yStep) * yStep;
-        } else if (pills) {
-            yMax = Math.max(4, Math.ceil(top));
-            yStep = yMax <= 6 ? 1 : 2;
-            if (yMax % yStep) yMax++;
-        } else {
-            yMax = Math.min(10, Math.max(6, Math.ceil(top)));
-            if (yMax % 2) yMax++;
-        }
-        const y0 = sy(0), yTop = sy(yMax);
+        const s = summarize(data, Math.max(data.first, Math.ceil(x0 - 0.5)), Math.min(data.end - 1, Math.floor(x1 - 0.5)));
+        const weekly = x1 - x0 <= 75;
+        buckets = makeBuckets(lo, hi, weekly);
 
         const grid = h('svg:g', { class: 'viz-grid' }, svg);
-        for (let v = 0; v <= yMax; v += yStep) {
-            h('svg:line', { x1: M.left, x2: W - M.right, y1: sy(v), y2: sy(v), class: v === 0 ? 'base' : '' }, grid);
-            h('svg:text', { x: M.left - 6, y: sy(v) + 4, 'text-anchor': 'end' }, grid, fmt(v));
+        drawHeader(lo, hi, p, grid);
+        const defs = h('svg:defs', {}, svg);
+        const cp = h('svg:clipPath', { id: clipId }, defs);
+        h('svg:rect', { x: M.left, y: 0, width: plotW(), height: H }, cp);
+        const g = h('svg:g', { 'clip-path': `url(#${clipId})` }, svg);
+
+        const ctx = { lo, hi, p, s, grid, g, scatter: styled && mode === 'scatter' };
+        const titled = M.top + 22;                       // room for a panel title under the header
+        const tipDots = [];
+        if (both) {
+            const mid = Math.round((titled + frqBot) / 2);
+            tipDots.push(drawTrendPanel('activity', titled, mid - 18, ctx, 'Migraine days per week'));
+            tipDots.push(drawTrendPanel('pain', mid + 18, frqBot, ctx, 'Pain on migraine days'));
+        } else {
+            tipDots.push(metric === 'activity'
+                ? drawTrendPanel('activity', titled, frqTop - 34, ctx, 'Migraine days per week (trend)')
+                : drawTrendPanel(metric, M.top, frqTop - 30, ctx));
+            drawBars(pills, weekly, p, grid, g);
         }
 
-        // Month columns + header (year row, month row), like Happy Scale.
+        if (tipDay != null && tipDay >= lo && tipDay <= hi) {
+            const cx = sx(tipDay + 0.5);
+            h('svg:line', { x1: cx, x2: cx, y1: M.top, y2: frqBot, class: 'viz-cross' }, svg);
+            for (const cy of tipDots) if (cy != null) h('svg:circle', { cx, cy, r: 4, class: 'viz-trend-dot' }, svg);
+        }
+        renderTip(weekly);
+
+        const k = `${metric}|${s.days}|${Math.ceil(x0 - 0.5)}|${data.v.length}|${data.end}`;
+        if (k !== statsKey) { statsKey = k; renderStats(s); }
+    }
+
+    // Month columns + header (year row, month row), like Happy Scale.
+    function drawHeader(lo, hi, p, grid) {
         const head = h('svg:g', { class: 'viz-head' }, svg);
         const years = [];
         for (let ms = monthStart(lo); ms <= hi; ms = nextMonth(ms)) {
@@ -379,13 +415,50 @@ export function mount(root, payload, initialMetric = 'pain') {
                 if ((dom - 1) % step === 0 && dom < 30) h('svg:text', { x: sx(d + 0.5), y: M.top - 6, 'text-anchor': 'middle', class: 'dom' }, head, dom);
             }
         }
+    }
 
-        const defs = h('svg:defs', {}, svg);
-        const cp = h('svg:clipPath', { id: clipId }, defs);
-        h('svg:rect', { x: M.left, y: 0, width: plotW(), height: H }, cp);
-        const g = h('svg:g', { 'clip-path': `url(#${clipId})` }, svg);
+    // One trend panel ('activity', 'pain' or 'pills') between y = panelTop and panelBot.
+    // Returns the y of the trend on the selected day, or null.
+    function drawTrendPanel(kind, panelTop, panelBot, { lo, hi, p, s, grid, g, scatter }, title) {
+        const pills = kind === 'pills', activity = kind === 'activity';
+        const ilo = lo - data.first, ihi = hi - data.first;
+        const V = pills ? data.m : data.v;
+        const F = activity ? data.af : pills ? data.mf : data.f, S = activity ? data.as : pills ? data.ms : data.s;
+        const pillCols = pills && !scatter && p >= PILL_BARS_PPD;
+        const trendOnly = activity || (pills && !scatter && !pillCols);
+        const avg = activity ? (s.days ? s.mig / s.days * 7 : null)
+            : pills ? (s.days ? s.meds / s.days : null) : (s.mig ? s.migSum / s.mig : null);
+        sevTop = panelTop; sevBot = panelBot;
+        if (title) h('svg:text', { x: M.left, y: panelTop - 9, class: 'viz-panel-title' }, svg, title);
 
-        // ---- Panel 1: pain on migraine days (or pills per day) ----
+        // Scale: fit to the worst visible day, at least 0–6 for pain and 0–4 for pills.
+        let top = activity ? avg ?? 0 : 0;
+        for (let i = ilo; i <= ihi; i++) top = Math.max(top, trendOnly ? 0 : V[i], F[i] || 0);
+        let yStep = 2;
+        if (activity) {
+            // Days per week: fit the trend, never past 7.
+            yMax = Math.min(7, Math.max(2, Math.ceil(top - 0.01)));
+            yStep = yMax === 6 ? 2 : 1;
+        } else if (trendOnly) {
+            // Zoomed out: fit the pills-per-day trend itself (and the range average).
+            yMax = Math.max(1, Math.ceil(top * 2) / 2);
+            yStep = yMax <= 2 ? 0.5 : 1;
+            yMax = Math.ceil(yMax / yStep) * yStep;
+        } else if (pills) {
+            yMax = Math.max(4, Math.ceil(top));
+            yStep = yMax <= 6 ? 1 : 2;
+            if (yMax % yStep) yMax++;
+        } else {
+            yMax = Math.min(10, Math.max(6, Math.ceil(top)));
+            if (yMax % 2) yMax++;
+        }
+        const y0 = sy(0), yTop = sy(yMax);
+
+        for (let v = 0; v <= yMax; v += yStep) {
+            h('svg:line', { x1: M.left, x2: W - M.right, y1: sy(v), y2: sy(v), class: v === 0 ? 'base' : '' }, grid);
+            h('svg:text', { x: M.left - 6, y: sy(v) + 4, 'text-anchor': 'end' }, grid, fmt(v));
+        }
+
         const a0 = Math.max(0, ilo - 1), b0 = Math.min(data.v.length - 1, ihi + 1);
         if (!scatter) for (const [ra, rb] of runs(a0, b0, F, S)) {
             for (let i = ra; i < rb;) {
@@ -449,24 +522,34 @@ export function mount(root, payload, initialMetric = 'pain') {
             }
         }
 
+        if (activity && p >= ACT_TICKS_PPD) {
+            // A tick under the axis for each migraine day, colored by severity like the bars.
+            const tw = Math.max(1, Math.min(p * 0.6, 10));
+            for (let d = lo; d <= hi; d++) {
+                const v = V[d - data.first];
+                if (v > 0) h('svg:rect', { x: sx(d + 0.5) - tw / 2, y: y0 + 3, width: tw, height: 6, rx: Math.min(1.5, tw / 2), class: `viz-frq ${v >= SEVERE ? 'sev' : v >= MODERATE ? 'mod' : 'mild'}` }, g);
+            }
+        }
+
         if (!scatter) for (const [ra, rb] of runs(a0, b0, F))
             h('svg:path', { d: curve(F, ra, rb, ra, rb), class: 'viz-trend' }, g);
 
-        const s = summarize(data, Math.max(data.first, Math.ceil(x0 - 0.5)), Math.min(data.end - 1, Math.floor(x1 - 0.5)));
-        const avg = pills ? (s.days ? s.meds / s.days : null) : (s.mig ? s.migSum / s.mig : null);
         if (avg != null) {
             const y = sy(avg);
             h('svg:line', { x1: M.left, x2: W - M.right, y1: y, y2: y, class: 'viz-avg' }, svg);
-            const label = pills ? `Avg ${fmt(avg)}/day` : `Avg ${fmt(avg)}`;
+            const label = activity ? `Avg ${fmt(avg)}/wk` : pills ? `Avg ${fmt(avg)}/day` : `Avg ${fmt(avg)}`;
             const lw = label.length * 6.6 + 12;
             const ly = y - 20 < yTop ? y + 4 : y - 20;
             h('svg:rect', { x: W - M.right - lw - 2, y: ly, width: lw, height: 16, rx: 8, class: 'viz-avg-pill' }, svg);
             h('svg:text', { x: W - M.right - lw / 2 - 2, y: ly + 12, 'text-anchor': 'middle', class: 'viz-avg-text' }, svg, label);
         }
 
-        // ---- Panel 2: migraine days (or pills) per week / month ----
-        const weekly = x1 - x0 <= 75;
-        buckets = makeBuckets(lo, hi, weekly);
+        const ti = tipDay == null ? -1 : tipDay - data.first;
+        return !scatter && Number.isFinite(F[ti]) ? sy(F[ti]) : null;
+    }
+
+    // Bar panel: migraine days (or pills) per week / month.
+    function drawBars(pills, weekly, p, grid, g) {
         let cap = weekly ? 7 : 31, ticks = weekly ? [0, 7] : [0, 15, 31];
         if (pills) {
             const most = Math.max(0, ...buckets.map(b => b.pills));
@@ -500,16 +583,6 @@ export function mount(root, payload, initialMetric = 'pain') {
             const total = b.sev + b.mod + b.mild;
             if (total && xb - xa >= 18) h('svg:text', { x: (xa + xb) / 2, y: fy(total) - 4, 'text-anchor': 'middle', class: 'viz-frq-label' }, g, total);
         }
-
-        if (tipDay != null && tipDay >= lo && tipDay <= hi) {
-            const cx = sx(tipDay + 0.5), ti = tipDay - data.first;
-            h('svg:line', { x1: cx, x2: cx, y1: yTop, y2: frqBot, class: 'viz-cross' }, svg);
-            if (!scatter && Number.isFinite(F[ti])) h('svg:circle', { cx, cy: sy(F[ti]), r: 4, class: 'viz-trend-dot' }, svg);
-        }
-        renderTip(weekly);
-
-        const k = `${metric}|${s.days}|${Math.ceil(x0 - 0.5)}|${data.v.length}|${data.end}`;
-        if (k !== statsKey) { statsKey = k; renderStats(s); }
     }
 
     function renderTip(weekly) {
@@ -529,7 +602,8 @@ export function mount(root, payload, initialMetric = 'pain') {
             parts.push(`Trend ${fmt(data.mf[i])} / day`);
             if (b) parts.push(`${plural(b.pills, 'pill')} this ${weekly ? 'week' : 'month'}`);
         } else {
-            if (Number.isFinite(data.f[i])) parts.push(`Pain trend ${fmt(data.f[i])}`);
+            if (metric !== 'pain') parts.push(`Trend ${fmt(data.af[i])} days / week`);
+            if (metric !== 'activity' && Number.isFinite(data.f[i])) parts.push(`Pain trend ${fmt(data.f[i])}`);
             if (b) parts.push(`${b.sev + b.mod + b.mild} of ${b.days} days this ${weekly ? 'week' : 'month'}`);
         }
         if (parts.length) h('div', { class: 'tip-avg' }, tip, parts.join(' · '));
@@ -577,6 +651,37 @@ export function mount(root, payload, initialMetric = 'pain') {
         patterns.replaceChildren();
         monthsBox.replaceChildren();
         if (metric === 'pills') { renderPillStats(s, prev); return; }
+        if (metric === 'activity') renderActivityTiles(s, prev); else renderPainTiles(s, prev);
+        renderMigrainePatterns(s);
+    }
+
+    function previousTile(s, prev) {
+        if (!prev) { tile('vs previous period', '–', 'not enough history'); return; }
+        const dm = s.mig - prev.mig;
+        tile('vs previous period', dm === 0 ? 'Same' : `${dm > 0 ? '▲' : '▼'} ${Math.abs(dm)}`,
+            `${dm > 0 ? 'more' : dm < 0 ? 'fewer' : ''} migraine days (${prev.mig} → ${s.mig})`.trim());
+    }
+
+    function sinceTile() {
+        let since = null;
+        for (let i = data.v.length - 1; i >= 0; i--) if (data.v[i] > 0) { since = data.v.length - 1 - i; break; }
+        tile('Days since last', since == null ? '–' : `${since}`, since === 0 ? 'migraine today' : 'migraine-free right now');
+    }
+
+    function renderActivityTiles(s, prev) {
+        tile('Migraine days', `${s.mig}`, `of ${s.days} · ${pct(s.mig, s.days)}`);
+        tile('Per week', s.days ? fmt(s.mig / s.days * 7) : '–', 'migraine days, on average');
+        previousTile(s, prev);
+        tile('Longest streak', plural(s.streak, 'day'), s.streakFrom != null ? `${short(s.streakFrom)} – ${short(s.streakTo)}` : '');
+        tile('Longest pain-free', plural(s.longestFree, 'day'), s.freeFrom != null ? `${short(s.freeFrom)} – ${short(s.freeTo)}` : '');
+        sinceTile();
+        tile(`Moderate or worse (${MODERATE}+)`, `${s.moderate}`, s.mig ? `${pct(s.moderate, s.mig)} of migraines` : '');
+        tile(`Severe (${SEVERE}+)`, `${s.severe}`, s.mig ? `${pct(s.severe, s.mig)} of migraines` : '');
+        tile('Avg when it hits', s.mig ? fmt(s.migSum / s.mig) : '–', 'pain on migraine days');
+        tile('Migraines treated', pct(s.migTreated, s.mig), s.mig ? `${s.migTreated} of ${s.mig} took pills` : '');
+    }
+
+    function renderPainTiles(s, prev) {
         tile('Migraine days', `${s.mig}`, `of ${s.days} · ${pct(s.mig, s.days)}`);
         tile('Avg daily pain', s.days ? fmt(s.sum / s.days) : '–', 'counting pain-free days');
         tile('Avg when it hits', s.mig ? fmt(s.migSum / s.mig) : '–', 'on migraine days');
@@ -584,19 +689,12 @@ export function mount(root, payload, initialMetric = 'pain') {
         tile('Pills', `${s.meds}`, s.days ? `${fmt(s.meds / s.days * 7)} / week` : '');
         tile('Longest pain-free', plural(s.longestFree, 'day'), s.freeFrom != null ? `${short(s.freeFrom)} – ${short(s.freeTo)}` : '');
         tile('Woke with it', pct(s.woke, s.mig), s.mig ? `${s.woke} of ${s.mig} migraines` : '');
-        if (prev) {
-            const dm = s.mig - prev.mig;
-            tile('vs previous period', dm === 0 ? 'Same' : `${dm > 0 ? '▲' : '▼'} ${Math.abs(dm)}`,
-                `${dm > 0 ? 'more' : dm < 0 ? 'fewer' : ''} migraine days (${prev.mig} → ${s.mig})`.trim());
-        } else {
-            tile('vs previous period', '–', 'not enough history');
-        }
+        previousTile(s, prev);
         tile('Worst day', s.worst ? fmt(s.worst) : '–', s.worstDay != null ? mid(s.worstDay) : '');
+        sinceTile();
+    }
 
-        let since = null;
-        for (let i = data.v.length - 1; i >= 0; i--) if (data.v[i] > 0) { since = data.v.length - 1 - i; break; }
-        tile('Days since last', since == null ? '–' : `${since}`, since === 0 ? 'migraine today' : 'migraine-free right now');
-
+    function renderMigrainePatterns(s) {
         const order = [1, 2, 3, 4, 5, 6, 0];
         bars('By weekday', '% of days with a migraine', order.map(i => ({
             label: WEEKDAYS[i], value: s.weekday[i].n ? s.weekday[i].mig / s.weekday[i].n : 0, n: s.weekday[i].n,
@@ -759,7 +857,7 @@ export function mount(root, payload, initialMetric = 'pain') {
 
     return {
         setMetric(m) {
-            metric = m === 'pills' ? 'pills' : 'pain';
+            metric = validMetric(m);
             statsKey = '';
             schedule();
         },
