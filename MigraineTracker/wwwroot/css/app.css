@@ -93,6 +93,7 @@ html, body {
     font-size: 16px;
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none; /* only .screen scrolls; don't let the whole app, sidebar included, be dragged down */
 }
 
 button, input, textarea { font: inherit; color: inherit; }
@@ -116,6 +117,7 @@ h1:focus { outline: none; }
     min-height: 0;
     overflow-x: hidden; /* never slide sideways */
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding-top: env(safe-area-inset-top);
 }
 

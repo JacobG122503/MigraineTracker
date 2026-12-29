@@ -548,13 +548,35 @@ export function mount(root, payload, initialMetric = 'activity') {
             h('svg:line', { x1: M.left, x2: W - M.right, y1: y, y2: y, class: 'viz-avg' }, svg);
             const label = activity ? `Avg ${fmt(avg)}/wk` : pills ? `Avg ${fmt(avg)}/day` : `Avg ${fmt(avg)}`;
             const lw = label.length * 6.6 + 12;
-            const ly = y - 20 < yTop ? y + 4 : y - 20;
-            h('svg:rect', { x: W - M.right - lw - 2, y: ly, width: lw, height: 16, rx: 8, class: 'viz-avg-pill' }, svg);
-            h('svg:text', { x: W - M.right - lw / 2 - 2, y: ly + 12, 'text-anchor': 'middle', class: 'viz-avg-text' }, svg, label);
+            const [lx, ly] = placeAvgPill(scatter ? null : F, y, lw, yTop, y0);
+            h('svg:rect', { x: lx, y: ly, width: lw, height: 16, rx: 8, class: 'viz-avg-pill' }, svg);
+            h('svg:text', { x: lx + lw / 2, y: ly + 12, 'text-anchor': 'middle', class: 'viz-avg-text' }, svg, label);
         }
 
         const ti = tipDay == null ? -1 : tipDay - data.first;
         return !scatter && Number.isFinite(F[ti]) ? sy(F[ti]) : null;
+    }
+
+    // Top-left corner for the 16px-tall average pill: at the right edge, as close to the average line (at y) as it
+    // can sit without covering the trend. Only if the trend fills that whole edge does it slide left.
+    function placeAvgPill(F, y, lw, yTop, y0) {
+        const right = W - M.right - lw - 2, usual = y - 20 < yTop ? y + 4 : y - 20;
+        if (!F) return [right, usual];
+        const gap = 5, lowest = y0 - 32;                 // keep clear of the shot labels on the axis
+        for (let x = right; x >= M.left; x -= 8) {
+            let hiY = Infinity, loY = -Infinity;         // the trend's extent behind the pill
+            for (let px = x - gap; px <= x + lw + gap; px += Math.min(2, ppd())) { // at least once per day, so no spike is missed
+                const t = x0 + (px - M.left) / ppd() - data.first - 0.5, i = Math.floor(t);
+                const a = F[i], b = F[i + 1];
+                const v = Number.isFinite(a) && Number.isFinite(b) ? a + (b - a) * (t - i) : Number.isFinite(a) ? a : b;
+                if (!Number.isFinite(v)) continue;
+                hiY = Math.min(hiY, sy(v)); loY = Math.max(loY, sy(v));
+            }
+            const above = Math.min(y - 20, hiY - gap - 16), below = Math.max(y + 4, loY + gap);
+            const fits = [above, below].filter(t => t >= yTop && t <= lowest);
+            if (fits.length) return [x, fits.reduce((m, t) => Math.abs(t + 8 - y) < Math.abs(m + 8 - y) ? t : m)];
+        }
+        return [right, usual];
     }
 
     // Bar panel: migraine days (or pills) per week / month.
